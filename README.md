@@ -104,7 +104,7 @@ To launch the web interface, run:
 python3 main_ui.py
 ```
 
-By default, the WebUI will be available at `http://127.0.0.1:7860`. You can customize the host and port:
+By default, the WebUI listens on `0.0.0.0:7070` (all interfaces), so it is available at `http://127.0.0.1:7070`. You can customize the host and port with `--host`/`--port` or the `WEBUI_HOST`/`WEBUI_PORT` environment variables:
 
 ```bash
 python3 main_ui.py --host 127.0.0.1 --port 8080
@@ -116,7 +116,8 @@ Remember to press `Ctrl+C` in the terminal to stop the server if you want to sto
 
 The web interface provides:
 
-- **File Upload**: Drag and drop your EPUB file directly into the browser
+- **File Upload**: Drag and drop your EPUB or PDF file directly into the browser
+- **Download**: Download the generated audio files (one per chapter) and a ZIP with all of them
 - **TTS Provider Selection**: Easy switching between Azure, OpenAI, Edge, and Piper TTS with provider-specific options
 - **Voice Configuration**: Dropdown menus for selecting languages, voices, and output formats
 - **Advanced Settings**: All command-line options are available through the web interface
@@ -137,6 +138,7 @@ The web interface provides:
 5. **Adjust advanced options** if needed (chapter range, text processing, etc.)
 6. **Click Start** to begin conversion
 7. **Monitor progress** through the integrated log viewer
+8. **Click "List Files for Download"** to download the chapters and the ZIP of the last run
 
 You can select a few chapters to preview the audio before starting the full conversion.
 
@@ -150,6 +152,14 @@ docker compose -f docker-compose.webui.yml up
 ```
 
 The WebUI will be accessible at `http://localhost:7860` or `http://127.0.0.1:7860`.
+
+`docker-compose.zorim.yml` runs the WebUI behind Traefik (external `coolify` network) at `audiobook.zorim.cloud` with basic auth. Copy `.env.example` to `.env`, set `AUDIOBOOK_BASIC_AUTH` (htpasswd format, e.g. from `htpasswd -nB user`) and run:
+
+```bash
+docker compose -f docker-compose.zorim.yml up -d --build
+```
+
+Uploads, outputs and logs are stored in `./data`.
 
 ### Security Considerations of WebUI
 
@@ -317,6 +327,19 @@ python3 main.py examples/The_Life_and_Adventures_of_Robinson_Crusoe.epub output_
 ```
 
 Executing the above command will generate a directory named `output_folder` and save the MP3 files for each chapter inside it using default TTS provider and voice. Once generated, you can import these audio files into [Audiobookshelf](https://github.com/advplyr/audiobookshelf) or play them with any audio player of your choice.
+
+## PDF Input
+
+PDF files (with a text layer) are supported in the CLI and the WebUI:
+
+```bash
+python3 main.py book.pdf audiobook_output --tts edge --language pt-BR --voice_name pt-BR-FranciscaNeural
+```
+
+- Lines are joined into paragraphs and end-of-line hyphenation is fixed (`infor-`/`mação` -> `informação`).
+- Headers/footers repeated in the page margins and page numbers are removed.
+- Chapters come from the PDF outline (level 1, or level 2 if level 1 has a single entry). Without an outline, chapter titles are detected by bigger/bold fonts. If nothing is found, the book is split in parts of `--pdf_pages_per_chapter` pages (default: 10), named "Parte 1", "Parte 2", ...
+- Scanned PDFs (without text layer) are not supported: there is no OCR.
 
 ## Preview Mode
 
