@@ -11,7 +11,7 @@ from audiobook_generator.utils.log_handler import setup_logging, generate_unique
 
 def handle_args():
     parser = argparse.ArgumentParser(description="Convert text book to audiobook")
-    parser.add_argument("input_file", help="Path to the EPUB file")
+    parser.add_argument("input_file", help="Path to the EPUB or PDF file")
     parser.add_argument("output_folder", help="Path to the output folder")
     parser.add_argument(
         "--tts",
@@ -88,6 +88,13 @@ def handle_args():
         <search>==<replace>
         Note that you may have to specify word boundaries, to avoid replacing parts of words.
         """,
+    )
+
+    parser.add_argument(
+        "--pdf_pages_per_chapter",
+        default=10,
+        type=int,
+        help="PDF only: when the PDF has no outline (TOC) and no chapter headings are detected, split the book into parts of this many pages (default: 10).",
     )
 
     parser.add_argument(

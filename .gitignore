@@ -44,4 +44,4 @@ piper_models/*
 # Temp Test files
 test.py
 
-logs/
+logs/data/

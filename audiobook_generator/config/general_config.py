@@ -19,6 +19,7 @@ class GeneralConfig:
         self.remove_endnotes = getattr(args, 'remove_endnotes', None)
         self.remove_reference_numbers = getattr(args, 'remove_reference_numbers', None)
         self.search_and_replace_file = getattr(args, 'search_and_replace_file', None)
+        self.pdf_pages_per_chapter = getattr(args, 'pdf_pages_per_chapter', None)
 
         # TTS provider: common arguments
         self.tts = getattr(args, 'tts', None)

@@ -34,5 +34,9 @@ WORKDIR /app
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
+# WebUI port (configurable with WEBUI_PORT)
+ENV WEBUI_PORT=7070
+EXPOSE 7070
+
 # Set the entrypoint script as the default command
 ENTRYPOINT ["/entrypoint.sh"]

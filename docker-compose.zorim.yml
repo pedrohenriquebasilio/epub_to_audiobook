@@ -1,0 +1,34 @@
+# WebUI for the VPS, behind Traefik (Coolify network) with basic auth.
+#
+# Setup:
+#   cp .env.example .env   # then set AUDIOBOOK_BASIC_AUTH (see .env.example)
+#   docker compose -f docker-compose.zorim.yml up -d --build
+#
+# Uploaded books and generated audiobooks (audiobook_output/) and logs (logs/) are stored in ./data.
+
+services:
+  audiobook:
+    build: .
+    command: ["python3", "/app_src/main_ui.py", "--host", "0.0.0.0", "--port", "7070"]
+    restart: unless-stopped
+    environment:
+      WEBUI_PORT: 7070
+      GRADIO_TEMP_DIR: /app/tmp
+    volumes:
+      - ./data:/app
+    networks:
+      - coolify
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=coolify
+      - traefik.http.routers.audiobook.rule=Host(`audiobook.zorim.cloud`)
+      - traefik.http.routers.audiobook.entrypoints=https
+      - traefik.http.routers.audiobook.tls=true
+      - traefik.http.routers.audiobook.tls.certresolver=letsencrypt
+      - traefik.http.routers.audiobook.middlewares=audiobook-auth
+      - traefik.http.middlewares.audiobook-auth.basicauth.users=${AUDIOBOOK_BASIC_AUTH:?set AUDIOBOOK_BASIC_AUTH in .env}
+      - traefik.http.services.audiobook.loadbalancer.server.port=7070
+
+networks:
+  coolify:
+    external: true
