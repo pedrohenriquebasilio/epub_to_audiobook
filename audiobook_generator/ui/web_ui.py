@@ -1,6 +1,8 @@
 from multiprocessing import Process
 from typing import Optional
 import os
+import re
+import zipfile
 from datetime import datetime
 
 import gradio as gr
@@ -18,6 +20,9 @@ from audiobook_generator.utils.log_handler import generate_unique_log_path
 from main import main
 
 selected_tts = "Edge"
+DEFAULT_EDGE_LANGUAGE = "pt-BR"
+DEFAULT_EDGE_VOICE = "pt-BR-FranciscaNeural"
+DEFAULT_OUTPUT_DIR_PATTERN = r"audiobook_output[/\\]\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}"
 running_process: Optional[Process] = None
 webui_log_file = None
 
@@ -32,7 +37,8 @@ def get_azure_voices_by_language(language):
 
 def get_edge_voices_by_language(language):
     voices_list = [voice for voice in get_edge_tts_supported_voices() if voice.startswith(language)]
-    return gr.Dropdown(voices_list, value=voices_list[0], label="Voice", interactive=True, info="Select the voice")
+    value = DEFAULT_EDGE_VOICE if DEFAULT_EDGE_VOICE in voices_list else voices_list[0]
+    return gr.Dropdown(voices_list, value=value, label="Voice", interactive=True, info="Select the voice")
 
 def get_piper_supported_voices_gui(language):
     voices_list = get_piper_supported_voices(language)
@@ -47,8 +53,13 @@ def get_piper_supported_speakers_gui(language, voice, quality):
     return gr.Dropdown(speakers_list, value=speakers_list[0], label="Speaker", interactive=True, info="Select the speaker")
 
 
+def new_default_output_dir():
+    return os.path.join("audiobook_output", datetime.now().strftime("%Y-%m-%d_%H-%M-%S"))
+
+
 def process_ui_form(input_file, output_dir, worker_count, log_level, output_text, preview,
                     search_and_replace_file, title_mode, new_line_mode, chapter_start, chapter_end, remove_endnotes, remove_reference_numbers,
+                    pdf_pages_per_chapter,
                     model, voices, speed, openai_output_format, instructions,
                     azure_language, azure_voice, azure_output_format, azure_break_duration,
                     edge_language, edge_voice, edge_output_format, proxy, edge_voice_rate, edge_volume, edge_pitch, edge_break_duration,
@@ -71,6 +82,7 @@ def process_ui_form(input_file, output_dir, worker_count, log_level, output_text
     config.remove_endnotes = remove_endnotes
     config.remove_reference_numbers = remove_reference_numbers
     config.search_and_replace_file = search_and_replace_file.name if hasattr(search_and_replace_file, 'name') else search_and_replace_file
+    config.pdf_pages_per_chapter = int(pdf_pages_per_chapter)
 
     global selected_tts
     if selected_tts == "OpenAI":
@@ -109,17 +121,46 @@ def process_ui_form(input_file, output_dir, worker_count, log_level, output_text
     else:
         raise ValueError("Unsupported TTS provider selected")
 
-    launch_audiobook_generator(config)
+    if not launch_audiobook_generator(config):
+        return gr.skip(), gr.skip()
+
+    # Use a new default output directory for the next run, so books don't get mixed up
+    next_output_dir = new_default_output_dir() if re.fullmatch(DEFAULT_OUTPUT_DIR_PATTERN, output_dir) else output_dir
+    return output_dir, next_output_dir
+
+
+def list_output_files(output_dir):
+    if not output_dir or not os.path.isdir(output_dir):
+        gr.Warning(f"Output directory not found: {output_dir}")
+        return None
+    if running_process and running_process.is_alive():
+        gr.Info("Conversion still running, the files listed may be incomplete.")
+
+    zip_path = os.path.abspath(output_dir.rstrip("/\\")) + ".zip"
+    files = sorted(
+        os.path.join(output_dir, name) for name in os.listdir(output_dir)
+        if os.path.isfile(os.path.join(output_dir, name))
+    )
+    if not files:
+        gr.Warning(f"No files in output directory yet: {output_dir}")
+        return None
+    # Audio files are already compressed, just store them
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as zf:
+        for file in files:
+            zf.write(file, arcname=os.path.basename(file))
+    return [zip_path] + files
 
 
 def launch_audiobook_generator(config):
     global running_process
     if running_process and running_process.is_alive():
         print("Audiobook generator already running")
-        return
+        gr.Warning("Audiobook generator already running")
+        return False
 
     running_process = Process(target=main, args=(config, str(webui_log_file.absolute())))
     running_process.start()
+    return True
 
 
 def terminate_audiobook_generator():
@@ -130,12 +171,12 @@ def terminate_audiobook_generator():
         print("Audiobook generator terminated manually")
 
 def host_ui(config):
-    default_output_dir = os.path.join("audiobook_output", datetime.now().strftime("%Y-%m-%d_%H-%M-%S"))
+    default_output_dir = new_default_output_dir()
     print(f"Default audiobook output directory: {default_output_dir}")
     with gr.Blocks(analytics_enabled=False, title="Epub to Audiobook Converter") as ui:
         with gr.Row(equal_height=True):
             with gr.Column():
-                input_file = gr.File(label="Select the book file to process", file_types=[".epub"], 
+                input_file = gr.File(label="Select the book file to process", file_types=[".epub", ".pdf"], 
                                     file_count="single", interactive=True)
 
             with gr.Column():
@@ -171,6 +212,8 @@ def host_ui(config):
 
                 remove_reference_numbers = gr.Checkbox(label="Remove Reference Numbers", value=False,
                                                        info="Remove reference numbers from text")
+            pdf_pages_per_chapter = gr.Number(label="PDF Pages per Part", value=10, minimum=1, precision=0,
+                                              interactive=True, info="PDF only: pages per part when the PDF has no outline or detectable chapter titles")
 
 
         gr.Markdown("---")
@@ -206,7 +249,7 @@ def host_ui(config):
 
             with gr.Tab("Edge", id="edge_tab_id") as edge_tab:
                 with gr.Row(equal_height=True):
-                    edge_language = gr.Dropdown(get_edge_tts_supported_language(), value="en-US", label="Language",
+                    edge_language = gr.Dropdown(get_edge_tts_supported_language(), value=DEFAULT_EDGE_LANGUAGE, label="Language",
                                            interactive=True, info="Select source language")
                     edge_voice = get_edge_voices_by_language(edge_language.value)
                     edge_output_format = gr.Dropdown(get_edge_tts_supported_output_formats(), label="Output Format",
@@ -294,18 +337,26 @@ def host_ui(config):
                 fn=terminate_audiobook_generator,
                 inputs=None,
                 outputs=None)
+            last_output_dir = gr.State(default_output_dir)
             gr.Button("Start", variant="primary").click(
                 fn=process_ui_form,
                 inputs=[
                     input_file, output_dir, worker_count, log_level, output_text, preview,
                     search_and_replace_file, title_mode, new_line_mode, chapter_start, chapter_end, remove_endnotes, remove_reference_numbers,
+                    pdf_pages_per_chapter,
                     model, voices, speed, openai_output_format, instructions,
                     azure_language, azure_voice, azure_output_format, azure_break_duration,
                     edge_language, edge_voice, edge_output_format, proxy, edge_voice_rate, edge_volume, edge_pitch, edge_break_duration,
                     piper_executable_path, piper_docker_image, piper_language, piper_voice, piper_quality, piper_speaker,
                     piper_noise_scale, piper_noise_w_scale, piper_length_scale, piper_sentence_silence
                 ],
-                outputs=None)
+                outputs=[last_output_dir, output_dir])
+        with gr.Row(equal_height=True):
+            with gr.Column():
+                download_button = gr.Button("List Files for Download")
+                gr.Markdown("Lists the files of the last run (one audio file per chapter) and a ZIP with all of them.")
+            output_files = gr.File(label="Output Files", file_count="multiple", interactive=False)
+            download_button.click(fn=list_output_files, inputs=last_output_dir, outputs=output_files)
         with gr.Row():
             global webui_log_file
             webui_log_file = generate_unique_log_path("EtA_WebUI")
